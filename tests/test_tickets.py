@@ -76,14 +76,50 @@ def test_partial_update_keeps_other_fields_and_persists(tmp_path: Path) -> None:
     assert reloaded[0]["priority"] == "high"
 
 
-@pytest.mark.skip(reason="Student TODO: verify invalid priority returns HTTP 422 and unskip this test")
 def test_create_ticket_invalid_priority(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
     resp = client.post("/tickets", json={"title": "Bad priority", "priority": "critical"})
     assert resp.status_code == 422
 
 
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param({"title": ""}, id="empty-title"),
+        pytest.param({"title": "   "}, id="whitespace-title"),
+        pytest.param({"description": "no title at all"}, id="missing-title"),
+        pytest.param({"title": "x" * 121}, id="title-too-long"),
+    ],
+)
+def test_create_ticket_rejects_bad_title(tmp_path: Path, payload: dict) -> None:
+    client = _make_client(tmp_path)
+    resp = client.post("/tickets", json=payload)
+    assert resp.status_code == 422
+    assert resp.json()["detail"][0]["loc"] == ["body", "title"]
+    assert client.get("/tickets").json() == []  # nothing was saved
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        pytest.param({"status": "closed"}, id="invalid-status"),
+        pytest.param({"priority": "urgent"}, id="invalid-priority"),
+        pytest.param({}, id="empty-body"),
+    ],
+)
+def test_update_ticket_rejects_invalid_payload(tmp_path: Path, payload: dict) -> None:
+    client = _make_client(tmp_path)
+    created = client.post("/tickets", json={"title": "Validate my PATCH"}).json()
+
+    resp = client.patch(f"/tickets/{created['id']}", json=payload)
+
+    assert resp.status_code == 422
+    unchanged = client.get("/tickets").json()[0]
+    assert (unchanged["status"], unchanged["priority"]) == ("open", "medium")
+
+
 def test_update_missing_ticket_returns_404(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
     resp = client.patch("/tickets/9999", json={"status": "done"})
     assert resp.status_code == 404
+    assert resp.json() == {"detail": "Ticket 9999 not found"}

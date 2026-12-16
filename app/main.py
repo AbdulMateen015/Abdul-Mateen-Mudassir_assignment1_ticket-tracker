@@ -45,12 +45,8 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     @application.post("/tickets", response_model=TicketOut, status_code=status.HTTP_201_CREATED)
     def post_ticket(payload: TicketCreate) -> dict:
-        # FastAPI already validated `payload` against `TicketCreate` before this line runs.
-        if not payload.title.strip():
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-                detail="Title cannot be blank whitespace.",
-            )
+        """Create a ticket. Blank titles and bad priorities never reach this line:
+        FastAPI validates `payload` against `TicketCreate` first and returns 422."""
         return db.create_ticket(
             application.state.db_path,
             title=payload.title,
