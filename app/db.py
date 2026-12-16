@@ -5,17 +5,33 @@ All SQL queries live in this file so `app/main.py` (FastAPI) and `ui/streamlit_a
 """
 
 import sqlite3
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 
-def _connect(db_path: Path) -> sqlite3.Connection:
-    """Open a connection to the SQLite `.db` file (creates it if it does not exist yet)."""
+@contextmanager
+def _connect(db_path: Path) -> Iterator[sqlite3.Connection]:
+    """Open a SQLite connection, commit on success, roll back on error, and always close it.
+
+    Why not plain `with sqlite3.connect(...) as conn:`? Python's built-in context manager
+    only commits or rolls back the transaction. It never closes the connection, so every
+    request leaked an open file handle (Python 3.13 reports `ResourceWarning: unclosed
+    database`, and on Windows the open handle keeps `tickets.db` locked).
+    """
     conn = sqlite3.connect(db_path)
     # `sqlite3.Row` lets us read columns by name (`row["title"]`) and convert rows with `dict(row)`.
     conn.row_factory = sqlite3.Row
-    return conn
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def init_db(db_path: Path) -> None:
@@ -34,7 +50,6 @@ def init_db(db_path: Path) -> None:
             )
             """
         )
-        conn.commit()
 
 
 def create_ticket(
@@ -54,7 +69,6 @@ def create_ticket(
             """,
             (title.strip(), description.strip(), priority, created_at),
         )
-        conn.commit()
         # `cursor.lastrowid` holds the auto-incremented `id` SQLite just assigned.
         ticket_id = cursor.lastrowid
         # `(ticket_id,)` has a trailing comma to make a 1-item tuple.
