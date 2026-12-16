@@ -76,11 +76,25 @@ def create_ticket(
     return dict(row)
 
 
-def list_tickets(db_path: Path) -> list[dict[str, Any]]:
-    """Return all tickets ordered newest first."""
+def list_tickets(
+    db_path: Path,
+    status: str | None = None,
+    priority: str | None = None,
+) -> list[dict[str, Any]]:
+    """Return tickets ordered newest first, optionally filtered by status and/or priority."""
     with _connect(db_path) as conn:
+        # `:status IS NULL OR status = :status` turns a filter off when its value is None,
+        # so the SQL text never changes and every value is still a bound parameter.
         # `.fetchall()` reads all matching rows from the cursor into a list.
-        rows = conn.execute("SELECT * FROM tickets ORDER BY id DESC").fetchall()
+        rows = conn.execute(
+            """
+            SELECT * FROM tickets
+            WHERE (:status IS NULL OR status = :status)
+              AND (:priority IS NULL OR priority = :priority)
+            ORDER BY id DESC
+            """,
+            {"status": status, "priority": priority},
+        ).fetchall()
     return [dict(row) for row in rows]
 
 
@@ -120,3 +134,11 @@ def update_ticket(
             return None
         row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
     return dict(row)
+
+
+def delete_ticket(db_path: Path, ticket_id: int) -> bool:
+    """Delete a ticket by ID. Returns False when no ticket had that ID."""
+    with _connect(db_path) as conn:
+        cursor = conn.execute("DELETE FROM tickets WHERE id = ?", (ticket_id,))
+        deleted = cursor.rowcount > 0
+    return deleted
