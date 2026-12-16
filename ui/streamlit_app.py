@@ -23,14 +23,23 @@ STATUS_LABELS = {"open": "Open", "in_progress": "In progress", "done": "Done"}
 ALL = "All"  # filter option meaning "do not filter on this field"
 
 
-def call_api(method: str, path: str, **kwargs: Any) -> httpx.Response | None:
+def status_label(value: str) -> str:
+    """Nice label for a status ("in_progress" -> "In progress"); other values stay as they are."""
+    return STATUS_LABELS.get(value, value)
+
+
+def call_api(
+    method: str, path: str, json: dict | None = None, params: dict | None = None
+) -> httpx.Response | None:
     """Send one request to the FastAPI backend.
 
     Returns the response (whatever its status code), or shows an error and returns
     None when the API cannot be reached at all (server not running, timeout, ...).
     """
     try:
-        return httpx.request(method, f"{API_URL}{path}", timeout=TIMEOUT_SECONDS, **kwargs)
+        return httpx.request(
+            method, f"{API_URL}{path}", json=json, params=params, timeout=TIMEOUT_SECONDS
+        )
     except httpx.HTTPError as exc:
         st.error(f"Could not reach the API at {API_URL}: {exc}")
         return None
@@ -54,7 +63,11 @@ def format_timestamp(iso_value: str) -> str:
 
 def fetch_tickets(status: str | None, priority: str | None) -> list[dict[str, Any]]:
     """GET /tickets with optional filters; returns [] if the API is unreachable or errors."""
-    params = {key: value for key, value in {"status": status, "priority": priority}.items() if value}
+    params = {}
+    if status is not None:
+        params["status"] = status
+    if priority is not None:
+        params["priority"] = priority
     resp = call_api("GET", "/tickets", params=params)
     if resp is None:
         return []
@@ -119,7 +132,7 @@ def render_ticket(ticket: dict[str, Any]) -> None:
                 "Status",
                 options=STATUSES,
                 index=STATUSES.index(ticket["status"]),
-                format_func=STATUS_LABELS.get,
+                format_func=status_label,
                 key=f"status_{ticket_id}",
             )
             update_col, delete_col = st.columns(2)
@@ -143,7 +156,9 @@ def render_ticket(ticket: dict[str, Any]) -> None:
 st.set_page_config(page_title="Mini Ticket Tracker", layout="centered")
 st.title("Mini Ticket Tracker")
 
-if flash := st.session_state.pop("flash", None):
+# Show (once) the message saved by `finish_with_message` before the last rerun.
+flash = st.session_state.pop("flash", None)
+if flash:
     st.success(flash)
 
 # 1. Form to create a new ticket via POST /tickets
@@ -161,13 +176,13 @@ status_col, priority_col = st.columns(2)
 with status_col:
     status_filter = st.selectbox(
         "Filter by status",
-        options=[ALL, *STATUSES],
-        format_func=lambda value: STATUS_LABELS.get(value, value),
+        options=[ALL] + STATUSES,
+        format_func=status_label,
         key="filter_status",
     )
 with priority_col:
     priority_filter = st.selectbox(
-        "Filter by priority", options=[ALL, *PRIORITIES], key="filter_priority"
+        "Filter by priority", options=[ALL] + PRIORITIES, key="filter_priority"
     )
 
 is_filtered = status_filter != ALL or priority_filter != ALL
@@ -179,6 +194,6 @@ tickets = fetch_tickets(
 if not tickets:
     st.info("No tickets match these filters." if is_filtered else "No tickets yet.")
 else:
-    st.caption(f"Showing {len(tickets)} ticket{'s' if len(tickets) != 1 else ''}, newest first.")
+    st.caption(f"Showing {len(tickets)} ticket(s), newest first.")
     for ticket in tickets:
         render_ticket(ticket)

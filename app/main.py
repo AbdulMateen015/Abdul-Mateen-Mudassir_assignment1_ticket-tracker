@@ -3,7 +3,6 @@
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
-from typing import Annotated
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Query, status
@@ -51,13 +50,14 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     @application.get("/tickets", response_model=list[TicketOut])
     def get_tickets(
-        # `alias="status"` keeps the URL as `?status=open` without shadowing FastAPI's `status`.
-        status_filter: Annotated[Status | None, Query(alias="status")] = None,
+        # Named `status_filter` because `status` is already the FastAPI module imported above.
+        # `alias="status"` keeps the URL simple: `/tickets?status=open`.
+        status_filter: Status | None = Query(default=None, alias="status"),
         priority: Priority | None = None,
     ) -> list[dict]:
         """List tickets newest first, optionally filtered, e.g. `?status=open&priority=high`.
 
-        The `Literal` types mean an unknown filter value is rejected with 422.
+        An unknown filter value (like `?status=closed`) is rejected with 422.
         """
         return db.list_tickets(
             application.state.db_path, status=status_filter, priority=priority

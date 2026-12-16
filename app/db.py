@@ -1,12 +1,11 @@
 """SQLite persistence layer for the Mini Ticket Tracker.
 
 All SQL queries live in this file so `app/main.py` (FastAPI) and `ui/streamlit_app.py`
-(Streamlit) stay clean and never write raw SQL directly. Every value is passed as a
-bound parameter (`?` or `:name`), never formatted into the SQL string.
+(Streamlit) stay clean and never write raw SQL directly. Values are always passed with
+`?` placeholders, never pasted into the SQL string.
 """
 
 import sqlite3
-from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -14,26 +13,21 @@ from typing import Any
 
 
 @contextmanager
-def _connect(db_path: Path) -> Iterator[sqlite3.Connection]:
-    """Open a SQLite connection, commit on success, roll back on error, and always close it.
+def _connect(db_path: Path):
+    """Open a connection to the SQLite `.db` file, and close it again when the `with` block ends.
 
-    Why not plain `with sqlite3.connect(...) as conn:`? Python's built-in context manager
-    only commits or rolls back the transaction. It never closes the connection, so each one
-    was left for the garbage collector (Python 3.13 reports `ResourceWarning: unclosed
-    database`). Closing here releases the file handle at a known point, which matters on
-    Windows, where an open handle stops `tickets.db` from being deleted or moved.
+    Note: `with sqlite3.connect(...) as conn:` on its own only COMMITS at the end of the
+    block. It does NOT close the connection, so connections were left open
+    (Python 3.13 warns: `ResourceWarning: unclosed database`). The `finally` below fixes that.
     """
     conn = sqlite3.connect(db_path)
     # `sqlite3.Row` lets us read columns by name (`row["title"]`) and convert rows with `dict(row)`.
     conn.row_factory = sqlite3.Row
     try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
+        with conn:  # commits if the block succeeds, rolls back if it raises an error
+            yield conn
     finally:
-        conn.close()
+        conn.close()  # always runs, even after an error
 
 
 def init_db(db_path: Path) -> None:
@@ -84,19 +78,24 @@ def list_tickets(
     priority: str | None = None,
 ) -> list[dict[str, Any]]:
     """Return tickets ordered newest first, optionally filtered by status and/or priority."""
+    query = "SELECT * FROM tickets"
+    conditions = []
+    values = []
+    if status is not None:
+        conditions.append("status = ?")
+        values.append(status)
+    if priority is not None:
+        conditions.append("priority = ?")
+        values.append(priority)
+    # Only the fixed text "status = ?" / "priority = ?" is added to the SQL.
+    # The actual values still go in separately through the `?` placeholders.
+    if conditions:
+        query += " WHERE " + " AND ".join(conditions)
+    query += " ORDER BY id DESC"
+
     with _connect(db_path) as conn:
-        # `:status IS NULL OR status = :status` turns a filter off when its value is None,
-        # so the SQL text never changes and every value is still a bound parameter.
         # `.fetchall()` reads all matching rows from the cursor into a list.
-        rows = conn.execute(
-            """
-            SELECT * FROM tickets
-            WHERE (:status IS NULL OR status = :status)
-              AND (:priority IS NULL OR priority = :priority)
-            ORDER BY id DESC
-            """,
-            {"status": status, "priority": priority},
-        ).fetchall()
+        rows = conn.execute(query, values).fetchall()
     return [dict(row) for row in rows]
 
 
@@ -114,33 +113,34 @@ def update_ticket(
     status: str | None = None,
     priority: str | None = None,
 ) -> dict[str, Any] | None:
-    """Update status and/or priority for a ticket and return the updated row.
+    """Update status and/or priority for a ticket and return the updated ticket.
 
-    A `None` argument means "leave this column unchanged". Returns `None` when no
-    ticket has the given ID, so the API layer can turn that into HTTP 404.
+    Returns None if there is no ticket with this ID (the API turns that into a 404).
     """
+    # 1. Make sure the ticket exists.
+    existing = get_ticket(db_path, ticket_id)
+    if existing is None:
+        return None
+
+    # 2. Keep the old value for anything that was not sent (None means "not sent").
+    new_status = status if status is not None else existing["status"]
+    new_priority = priority if priority is not None else existing["priority"]
+
+    # 3. Save the new values with a parameterized UPDATE.
     with _connect(db_path) as conn:
-        # `COALESCE(?, status)` returns the first non-NULL value: the new value if one was
-        # sent, otherwise the column's current value. One atomic UPDATE, no read-then-write.
-        cursor = conn.execute(
-            """
-            UPDATE tickets
-            SET status = COALESCE(?, status),
-                priority = COALESCE(?, priority)
-            WHERE id = ?
-            """,
-            (status, priority, ticket_id),
+        conn.execute(
+            "UPDATE tickets SET status = ?, priority = ? WHERE id = ?",
+            (new_status, new_priority, ticket_id),
         )
-        # `rowcount` is how many rows the UPDATE matched: 0 means the ID does not exist.
-        if cursor.rowcount == 0:
-            return None
-        row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
-    return dict(row)
+
+    # 4. Read the ticket back so we return exactly what is saved in the database.
+    return get_ticket(db_path, ticket_id)
 
 
 def delete_ticket(db_path: Path, ticket_id: int) -> bool:
-    """Delete a ticket by ID. Returns False when no ticket had that ID."""
+    """Delete a ticket by ID. Returns False if there was no ticket with that ID."""
     with _connect(db_path) as conn:
         cursor = conn.execute("DELETE FROM tickets WHERE id = ?", (ticket_id,))
+        # `rowcount` = how many rows the DELETE removed (0 means the ID did not exist).
         deleted = cursor.rowcount > 0
     return deleted

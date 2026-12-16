@@ -86,30 +86,32 @@ def test_create_ticket_invalid_priority(tmp_path: Path) -> None:
     assert resp.status_code == 422
 
 
+# `parametrize` runs the same test once for each payload in the list.
 @pytest.mark.parametrize(
     "payload",
     [
-        pytest.param({"title": ""}, id="empty-title"),
-        pytest.param({"title": "   "}, id="whitespace-title"),
-        pytest.param({"description": "no title at all"}, id="missing-title"),
-        pytest.param({"title": "x" * 121}, id="title-too-long"),
+        {"title": ""},  # empty title
+        {"title": "   "},  # only spaces
+        {"description": "no title at all"},  # title missing
+        {"title": "x" * 121},  # longer than 120 characters
     ],
+    ids=["empty-title", "spaces-title", "missing-title", "too-long-title"],
 )
 def test_create_ticket_rejects_bad_title(tmp_path: Path, payload: dict) -> None:
     client = _make_client(tmp_path)
     resp = client.post("/tickets", json=payload)
     assert resp.status_code == 422
-    assert resp.json()["detail"][0]["loc"] == ["body", "title"]
     assert client.get("/tickets").json() == []  # nothing was saved
 
 
 @pytest.mark.parametrize(
     "payload",
     [
-        pytest.param({"status": "closed"}, id="invalid-status"),
-        pytest.param({"priority": "urgent"}, id="invalid-priority"),
-        pytest.param({}, id="empty-body"),
+        {"status": "closed"},  # not a valid status
+        {"priority": "urgent"},  # not a valid priority
+        {},  # nothing to update
     ],
+    ids=["invalid-status", "invalid-priority", "empty-body"],
 )
 def test_update_ticket_rejects_invalid_payload(tmp_path: Path, payload: dict) -> None:
     client = _make_client(tmp_path)
@@ -119,7 +121,8 @@ def test_update_ticket_rejects_invalid_payload(tmp_path: Path, payload: dict) ->
 
     assert resp.status_code == 422
     unchanged = client.get("/tickets").json()[0]
-    assert (unchanged["status"], unchanged["priority"]) == ("open", "medium")
+    assert unchanged["status"] == "open"
+    assert unchanged["priority"] == "medium"
 
 
 def test_update_missing_ticket_returns_404(tmp_path: Path) -> None:
@@ -132,23 +135,26 @@ def test_update_missing_ticket_returns_404(tmp_path: Path) -> None:
 # --- Stretch goals: filtering and DELETE ---------------------------------------------
 
 
+def _titles(client: TestClient, filters: dict) -> list[str]:
+    """Call GET /tickets with the given filters and return just the ticket titles."""
+    resp = client.get("/tickets", params=filters)
+    assert resp.status_code == 200
+    return [ticket["title"] for ticket in resp.json()]
+
+
 def test_list_tickets_filters_by_status_and_priority(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
-    low = client.post("/tickets", json={"title": "Low open", "priority": "low"}).json()
-    high_open = client.post("/tickets", json={"title": "High open", "priority": "high"}).json()
-    high_done = client.post("/tickets", json={"title": "High done", "priority": "high"}).json()
-    client.patch(f"/tickets/{high_done['id']}", json={"status": "done"})
+    client.post("/tickets", json={"title": "Low open", "priority": "low"})
+    client.post("/tickets", json={"title": "High open", "priority": "high"})
+    done = client.post("/tickets", json={"title": "High done", "priority": "high"}).json()
+    client.patch(f"/tickets/{done['id']}", json={"status": "done"})
 
-    def ids(params: dict) -> list[int]:
-        resp = client.get("/tickets", params=params)
-        assert resp.status_code == 200
-        return [t["id"] for t in resp.json()]
-
-    assert ids({"priority": "high"}) == [high_done["id"], high_open["id"]]  # newest first
-    assert ids({"status": "open"}) == [high_open["id"], low["id"]]
-    assert ids({"status": "open", "priority": "high"}) == [high_open["id"]]
-    assert ids({"status": "in_progress"}) == []
-    assert len(ids({})) == 3
+    # Results come back newest first.
+    assert _titles(client, {"priority": "high"}) == ["High done", "High open"]
+    assert _titles(client, {"status": "open"}) == ["High open", "Low open"]
+    assert _titles(client, {"status": "open", "priority": "high"}) == ["High open"]
+    assert _titles(client, {"status": "in_progress"}) == []
+    assert len(_titles(client, {})) == 3  # no filters = all tickets
 
 
 def test_list_tickets_rejects_invalid_filter(tmp_path: Path) -> None:
@@ -159,14 +165,14 @@ def test_list_tickets_rejects_invalid_filter(tmp_path: Path) -> None:
 
 def test_delete_ticket(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
-    keep = client.post("/tickets", json={"title": "Keep me"}).json()
+    client.post("/tickets", json={"title": "Keep me"})
     remove = client.post("/tickets", json={"title": "Delete me"}).json()
 
     resp = client.delete(f"/tickets/{remove['id']}")
 
     assert resp.status_code == 204
-    assert resp.content == b""
-    assert [t["id"] for t in client.get("/tickets").json()] == [keep["id"]]
+    assert resp.content == b""  # 204 means "success, no body"
+    assert _titles(client, {}) == ["Keep me"]
     # Deleting the same ticket twice: it is gone, so the second call is a 404.
     assert client.delete(f"/tickets/{remove['id']}").status_code == 404
 

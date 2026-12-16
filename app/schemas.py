@@ -1,6 +1,6 @@
 """Pydantic request and response schemas for the Mini Ticket Tracker."""
 
-from typing import Literal, Self
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -26,11 +26,12 @@ class TicketUpdate(BaseModel):
     status: Status | None = None
     priority: Priority | None = None
 
+    # Runs AFTER Pydantic has checked each field. An empty body `{}` would change
+    # nothing, so we reject it with a 422 instead of silently doing nothing.
     @model_validator(mode="after")
-    def require_at_least_one_field(self) -> Self:
-        """Reject an empty PATCH body: `{}` would otherwise be a silent no-op."""
+    def check_something_to_update(self):
         if self.status is None and self.priority is None:
-            raise ValueError("Provide at least one of 'status' or 'priority'.")
+            raise ValueError("Send at least one of 'status' or 'priority'.")
         return self
 
 

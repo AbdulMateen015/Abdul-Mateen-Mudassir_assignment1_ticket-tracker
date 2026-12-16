@@ -159,27 +159,23 @@ being deleted or moved. `_connect()` in `app/db.py` is now a `@contextmanager` t
 success, rolls back on an exception, and always closes the connection in `finally`.
 `pytest -W error::ResourceWarning` now passes.
 
-**One atomic UPDATE for PATCH.** `update_ticket()` runs a single query:
+**How PATCH works.** `update_ticket()` in `app/db.py`:
 
-```sql
-UPDATE tickets
-SET status = COALESCE(?, status), priority = COALESCE(?, priority)
-WHERE id = ?
-```
-
-`COALESCE(new, current)` keeps the current value when a field was not sent (`None` → SQL `NULL`),
-so a priority-only PATCH never resets the status. `cursor.rowcount == 0` means no row has that ID,
-which the route turns into a 404. This replaces a "read the ticket, then write it" approach that
-needs two queries and could act on stale data.
+1. Looks the ticket up with `get_ticket()`. If it does not exist, it returns `None` and the
+   route in `app/main.py` turns that into a **404**.
+2. Keeps the old value for any field that was not sent, so a priority-only PATCH never resets
+   the status.
+3. Saves with `UPDATE tickets SET status = ?, priority = ? WHERE id = ?`, then reads the ticket
+   back so the response shows exactly what is in the database.
 
 **Validation lives in the schemas, not the routes.** The starter rejected whitespace-only titles
 with a manual `if` inside the route, which returned a different error shape from every other 422.
 `TicketCreate` now uses `str_strip_whitespace=True` with `min_length=1`, so Pydantic rejects
 `"   "` like any other invalid field, and the route has no validation code.
 
-**Parameterized SQL everywhere.** Values are always bound with `?` / `:name` placeholders, never
-put into the SQL string. Even the optional filters use fixed SQL:
-`WHERE (:status IS NULL OR status = :status)`, where passing `None` switches a filter off.
+**Parameterized SQL everywhere.** Values are always passed with `?` placeholders, never pasted
+into the SQL string, which prevents SQL injection. For the filters, `list_tickets()` only adds the
+fixed text `status = ?` / `priority = ?` to the `WHERE` clause; the values still go in through `?`.
 
 **The UI only talks to the API.** Streamlit uses `httpx` to call FastAPI and never opens the
 database, so validation and business rules live in one place. After an update or delete the UI
