@@ -1,7 +1,8 @@
-"""SQLite persistence layer for the Mini Ticket Tracker starter repo.
+"""SQLite persistence layer for the Mini Ticket Tracker.
 
 All SQL queries live in this file so `app/main.py` (FastAPI) and `ui/streamlit_app.py`
-(Streamlit) stay clean and never write raw SQL directly.
+(Streamlit) stay clean and never write raw SQL directly. Every value is passed as a
+bound parameter (`?` or `:name`), never formatted into the SQL string.
 """
 
 import sqlite3
@@ -17,9 +18,10 @@ def _connect(db_path: Path) -> Iterator[sqlite3.Connection]:
     """Open a SQLite connection, commit on success, roll back on error, and always close it.
 
     Why not plain `with sqlite3.connect(...) as conn:`? Python's built-in context manager
-    only commits or rolls back the transaction. It never closes the connection, so every
-    request leaked an open file handle (Python 3.13 reports `ResourceWarning: unclosed
-    database`, and on Windows the open handle keeps `tickets.db` locked).
+    only commits or rolls back the transaction. It never closes the connection, so each one
+    was left for the garbage collector (Python 3.13 reports `ResourceWarning: unclosed
+    database`). Closing here releases the file handle at a known point, which matters on
+    Windows, where an open handle stops `tickets.db` from being deleted or moved.
     """
     conn = sqlite3.connect(db_path)
     # `sqlite3.Row` lets us read columns by name (`row["title"]`) and convert rows with `dict(row)`.

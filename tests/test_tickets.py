@@ -1,7 +1,10 @@
-"""Starter pytest suite for Class 5 Mini Ticket Tracker.
+"""pytest suite for the Mini Ticket Tracker API.
 
 Uses pytest's built-in `tmp_path` fixture so every test runs against its own
 brand-new temporary SQLite file and never touches your real `tickets.db`.
+
+Covers: health, create + list, update (PATCH), validation failures (422),
+missing tickets (404), and the stretch goals (filters and DELETE).
 """
 
 import sys
@@ -10,10 +13,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-# Add the `08_class5_starter_repo/` folder to `sys.path` so `from app.main import create_app` works.
-STARTER_ROOT = Path(__file__).resolve().parents[1]
-if str(STARTER_ROOT) not in sys.path:
-    sys.path.insert(0, str(STARTER_ROOT))
+# Add the project root (the folder above `tests/`) to `sys.path` so
+# `from app.main import create_app` works no matter where pytest is started from.
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from app.main import create_app
 
