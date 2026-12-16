@@ -1,6 +1,16 @@
+# Virtual environment
 .venv/
+
+# Python bytecode and tool caches
 __pycache__/
 *.pyc
-.env
-*.db
 .pytest_cache/
+
+# Secrets / local config (copy .env.example to .env)
+.env
+
+# SQLite database files, including SQLite's temporary side files
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
