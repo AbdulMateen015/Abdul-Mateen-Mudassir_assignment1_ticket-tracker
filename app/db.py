@@ -98,12 +98,25 @@ def update_ticket(
     status: str | None = None,
     priority: str | None = None,
 ) -> dict[str, Any] | None:
-    """Update status and/or priority for a ticket in SQLite.
+    """Update status and/or priority for a ticket and return the updated row.
 
-    Student TODO:
-    1. Call `get_ticket(db_path, ticket_id)`. If it is `None`, return `None`.
-    2. Keep the existing `status` or `priority` whenever the new argument is `None`.
-    3. Run a parameterized `UPDATE tickets SET status = ?, priority = ? WHERE id = ?`
-       query, commit, and return the updated row as a `dict`.
+    A `None` argument means "leave this column unchanged". Returns `None` when no
+    ticket has the given ID, so the API layer can turn that into HTTP 404.
     """
-    raise NotImplementedError("TODO: implement update_ticket")
+    with _connect(db_path) as conn:
+        # `COALESCE(?, status)` returns the first non-NULL value: the new value if one was
+        # sent, otherwise the column's current value. One atomic UPDATE, no read-then-write.
+        cursor = conn.execute(
+            """
+            UPDATE tickets
+            SET status = COALESCE(?, status),
+                priority = COALESCE(?, priority)
+            WHERE id = ?
+            """,
+            (status, priority, ticket_id),
+        )
+        # `rowcount` is how many rows the UPDATE matched: 0 means the ID does not exist.
+        if cursor.rowcount == 0:
+            return None
+        row = conn.execute("SELECT * FROM tickets WHERE id = ?", (ticket_id,)).fetchone()
+    return dict(row)

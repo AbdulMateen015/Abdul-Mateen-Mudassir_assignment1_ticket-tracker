@@ -60,15 +60,19 @@ def create_app(db_path: Path | None = None) -> FastAPI:
 
     @application.patch("/tickets/{ticket_id}", response_model=TicketOut)
     def patch_ticket(ticket_id: int, payload: TicketUpdate) -> dict:
-        # Student TODO:
-        # 1. Call `db.update_ticket(application.state.db_path, ticket_id, payload.status, payload.priority)`
-        # 2. If `updated is None`, raise `HTTPException(status_code=404, detail="Ticket not found")`
-        # 3. Return `updated`
-        _ = (ticket_id, payload)
-        raise HTTPException(
-            status_code=status.HTTP_501_NOT_IMPLEMENTED,
-            detail="TODO: implement PATCH /tickets/{ticket_id}",
+        """Update a ticket's status and/or priority; 404 if the ticket does not exist."""
+        updated = db.update_ticket(
+            application.state.db_path,
+            ticket_id,
+            status=payload.status,
+            priority=payload.priority,
         )
+        if updated is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Ticket {ticket_id} not found",
+            )
+        return updated
 
     return application
 

@@ -49,7 +49,6 @@ def test_create_and_list_ticket(tmp_path: Path) -> None:
     assert items[0]["id"] == created["id"]
 
 
-@pytest.mark.skip(reason="Student TODO: implement PATCH /tickets/{ticket_id} and unskip this test")
 def test_update_ticket_status(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
     created = client.post("/tickets", json={"title": "Update me"}).json()
@@ -59,6 +58,24 @@ def test_update_ticket_status(tmp_path: Path) -> None:
     assert resp.json()["status"] == "done"
 
 
+def test_partial_update_keeps_other_fields_and_persists(tmp_path: Path) -> None:
+    client = _make_client(tmp_path)
+    created = client.post("/tickets", json={"title": "Partial update", "priority": "low"}).json()
+
+    client.patch(f"/tickets/{created['id']}", json={"status": "in_progress"})
+    resp = client.patch(f"/tickets/{created['id']}", json={"priority": "high"})
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["priority"] == "high"
+    assert body["status"] == "in_progress"  # not reset by the priority-only PATCH
+    assert body["title"] == "Partial update"
+    # A brand-new client on the same file proves the change was written to SQLite.
+    reloaded = _make_client(tmp_path).get("/tickets").json()
+    assert reloaded[0]["status"] == "in_progress"
+    assert reloaded[0]["priority"] == "high"
+
+
 @pytest.mark.skip(reason="Student TODO: verify invalid priority returns HTTP 422 and unskip this test")
 def test_create_ticket_invalid_priority(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
@@ -66,7 +83,6 @@ def test_create_ticket_invalid_priority(tmp_path: Path) -> None:
     assert resp.status_code == 422
 
 
-@pytest.mark.skip(reason="Student TODO: implement 404 handling on PATCH and unskip this test")
 def test_update_missing_ticket_returns_404(tmp_path: Path) -> None:
     client = _make_client(tmp_path)
     resp = client.patch("/tickets/9999", json={"status": "done"})
